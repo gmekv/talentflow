@@ -24,8 +24,11 @@ with recruiter feedback on AI scores. **All data is synthetic. No real people's 
 - **SSH keys only.** Password login is off; root may log in with a key only.
 - **Only Caddy publishes ports.** Docker's port rules bypass ufw, so Postgres and n8n
   publish nothing and are reachable only inside Docker's network.
-- **Setup lock on n8n.** Until the owner account exists, only one IP may reach n8n,
-  because new HTTPS names appear in public Certificate Transparency logs within minutes.
+- **First-owner race.** A fresh n8n lets the first visitor create the owner account,
+  and new HTTPS names appear in public Certificate Transparency logs within minutes.
+  On first deploy, n8n was limited to one IP until the owner account and 2FA existed;
+  after that the lock was removed, so n8n is reachable for demos and webhooks and is
+  protected by its login and 2FA.
 - **Pinned n8n version (3.4.3).** n8n migrates its database on upgrade; upgrades are
   deliberate and done after a backup. Caddy and Postgres are pinned to a major version.
 - **Secrets in `.env`.** Never committed, permissions 600 on the server.

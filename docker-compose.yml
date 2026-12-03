@@ -10,9 +10,6 @@ services:
       - "80:80"        # HTTP: Let's Encrypt checks + redirect to HTTPS
       - "443:443"      # HTTPS
       - "443:443/udp"  # HTTP/3
-    environment:
-      # Read by the Caddyfile for the n8n setup lock. Compose refuses to start if it is missing.
-      N8N_ALLOWED_IP: ${N8N_ALLOWED_IP:?N8N_ALLOWED_IP must be set in .env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./web:/srv/talentflow:ro
