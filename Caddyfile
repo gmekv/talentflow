@@ -1,0 +1,19 @@
+# n8n: the backend (workflow editor + API).
+# Setup lock: only the IP in N8N_ALLOWED_IP (from .env) can reach n8n.
+# Everyone else gets 403, so no stranger can claim the owner account.
+# HTTPS certificate checks still work: Caddy answers them before these rules.
+n8n.178-128-247-104.sslip.io {
+	@allowed remote_ip {$N8N_ALLOWED_IP}
+	handle @allowed {
+		reverse_proxy n8n:5678
+	}
+	handle {
+		respond "Forbidden" 403
+	}
+}
+
+# Recruiter website: static files for now.
+talentflow.178-128-247-104.sslip.io {
+	root * /srv/talentflow
+	file_server
+}

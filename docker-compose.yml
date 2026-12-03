@@ -1,0 +1,72 @@
+# TalentFlow server stack: Caddy (HTTPS + routing), n8n (workflows), Postgres (data).
+# Only Caddy publishes ports. Postgres and n8n are reachable only inside
+# Docker's private network, because Docker's port rules bypass ufw.
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"        # HTTP: Let's Encrypt checks + redirect to HTTPS
+      - "443:443"      # HTTPS
+      - "443:443/udp"  # HTTP/3
+    environment:
+      # Read by the Caddyfile for the n8n setup lock. Compose refuses to start if it is missing.
+      N8N_ALLOWED_IP: ${N8N_ALLOWED_IP:?N8N_ALLOWED_IP must be set in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/srv/talentflow:ro
+      - caddy_data:/data        # HTTPS certificates live here
+      - caddy_config:/config
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    # No "ports:" on purpose. Only other containers can reach postgres:5432.
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: n8n          # n8n's own database, created on first start
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro   # runs once, on first start only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d n8n"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  n8n:
+    image: n8nio/n8n:3.4.3      # pinned: upgrade on purpose, after a backup
+    restart: unless-stopped
+    # No "ports:" on purpose. Only Caddy reaches n8n:5678.
+    depends_on:
+      postgres:
+        condition: service_healthy   # wait until Postgres accepts connections
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: ${POSTGRES_USER}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      N8N_HOST: n8n.178-128-247-104.sslip.io
+      N8N_PROTOCOL: https
+      N8N_PORT: 5678
+      WEBHOOK_URL: https://n8n.178-128-247-104.sslip.io/
+      N8N_PROXY_HOPS: 1               # exactly one proxy (Caddy) in front of n8n
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY must be set in .env}
+      GENERIC_TIMEZONE: Asia/Tbilisi  # timezone for n8n's schedules
+      TZ: Asia/Tbilisi                # timezone for the container itself
+      EXECUTIONS_DATA_PRUNE: "true"   # delete old run history automatically...
+      EXECUTIONS_DATA_MAX_AGE: 168    # ...after 168 hours (7 days)
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto   # lets Code nodes verify webhook signatures later
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  caddy_data:
+  caddy_config:
+  postgres_data:
+  n8n_data:

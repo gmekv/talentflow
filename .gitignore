@@ -1,0 +1,9 @@
+# Secrets: never commit
+.env
+
+# Database backups: local only
+backups/
+*.sql.gz
+
+# macOS folder metadata
+.DS_Store
