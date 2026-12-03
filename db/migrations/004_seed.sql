@@ -1,0 +1,71 @@
+BEGIN;
+
+INSERT INTO recruiters (full_name, email) VALUES
+  ('Nina Vale',  'nina.vale@example.com'),
+  ('Tomas Reid', 'tomas.reid@example.com'),
+  ('Lea Morgan', 'lea.morgan@example.com'),
+  ('Sam Okafor', 'sam.okafor@example.com');
+
+INSERT INTO jobs (slug, title, department, location, seniority, description, must_have, nice_to_have, recruiter_id) VALUES
+('payments-pm', 'Senior Payments Product Manager', 'Product', 'Malta (hybrid)', 'senior',
+ 'Our client, a fast-growing European payment service provider processing card and alternative payments for online merchants, is looking for a Senior Product Manager to own its payments platform. You will define the roadmap for acquiring, payment routing and checkout, working closely with engineering, risk and commercial teams. You will turn merchant and partner needs into clear requirements, prioritise ruthlessly, and measure success through authorisation rates, conversion and cost per transaction. The role involves regular contact with card schemes, acquiring banks and alternative payment method providers, so you should be comfortable discussing technical integrations as well as commercial terms. You will lead a cross-functional squad of around eight engineers and designers, run discovery with merchants, and present product strategy to the leadership team. This is a hands-on role in a regulated environment, where every launch has to balance speed, compliance and reliability. Hybrid working from the Malta office, with occasional travel to partners across Europe.',
+ ARRAY['5+ years of product management experience',
+       'Hands-on experience with card payments, acquiring or payment gateways',
+       'Track record of shipping B2B or merchant-facing products',
+       'Defines and tracks product KPIs (data-driven)',
+       'Fluent English'],
+ ARRAY['Experience with alternative payment methods or open banking',
+       'Knowledge of PSD2 / Strong Customer Authentication',
+       'Background in iGaming or high-risk merchant payments',
+       'SQL skills'],
+ (SELECT id FROM recruiters WHERE email = 'nina.vale@example.com')),
+
+('aml-analyst', 'AML Compliance Analyst', 'Compliance', 'Remote (EU)', 'mid',
+ 'Our client, a licensed iGaming operator with brands in several regulated European markets, is growing its compliance team and needs an AML Compliance Analyst. You will review customer due diligence and enhanced due diligence cases, investigate alerts raised by transaction monitoring, and decide when activity needs to be escalated. You will write clear, well-evidenced case notes and help prepare suspicious activity reports for the Money Laundering Reporting Officer. The analyst also supports source of funds and source of wealth checks for high-value players, keeps risk assessments up to date, and contributes to audits by regulators such as the Malta Gaming Authority. You will work with payments, customer support and risk teams to make sure controls are effective without creating unnecessary friction for players. This is a remote role for candidates based in the EU, in a team that values careful judgement, curiosity and good documentation.',
+ ARRAY['2+ years of AML, KYC or financial crime compliance experience',
+       'Experience investigating transaction monitoring alerts',
+       'Knowledge of EU AML directives and the risk-based approach',
+       'Strong written English for case notes and reports'],
+ ARRAY['iGaming or payments industry experience',
+       'ICA or ACAMS certification',
+       'Experience with source of wealth / source of funds checks',
+       'Additional European language'],
+ (SELECT id FROM recruiters WHERE email = 'tomas.reid@example.com')),
+
+('head-of-risk', 'Head of Risk & Fraud', 'Risk', 'London, UK (hybrid)', 'lead',
+ 'Our client, a digital bank and card issuer serving consumers and small businesses across the UK and EU, is hiring a Head of Risk & Fraud to lead a team of fraud analysts and risk specialists. You will own the fraud strategy end to end: detection rules, machine learning models built with the data science team, case management, chargebacks and customer friction. You will set risk appetite with the executive team, report fraud losses and key risk indicators to the board, and make sure the bank meets regulatory expectations for financial crime controls. The role combines leadership with hands-on analysis: you should be as comfortable writing a query to investigate a new fraud pattern as building a business case for a new vendor. You will hire and develop a team of around twelve people and work closely with product, payments operations and compliance. Hybrid working from central London, three days a week in the office.',
+ ARRAY['8+ years in fraud prevention or risk management in banking, payments or fintech',
+       'Experience leading and growing a team of analysts',
+       'Owned fraud rules, models or a fraud platform in production',
+       'Experience reporting risk to senior leadership or a board',
+       'Strong analytical skills, including SQL'],
+ ARRAY['Card issuing or acquiring fraud experience (chargebacks, scheme rules)',
+       'Experience with machine learning fraud models',
+       'Knowledge of UK FCA or EU regulatory expectations',
+       'Fraud vendor selection experience'],
+ (SELECT id FROM recruiters WHERE email = 'lea.morgan@example.com')),
+
+('igaming-crm', 'iGaming CRM Manager', 'Marketing', 'Limassol, Cyprus (hybrid)', 'mid',
+ 'Our client, an online casino and sportsbook operator with several brands, is looking for a CRM Manager to own player lifecycle marketing. You will plan and run campaigns across email, SMS, push notifications and on-site messages, from welcome journeys to retention, reactivation and VIP programmes. You will segment players using behavioural data, design experiments, and report on the impact of every campaign on deposits, retention and lifetime value. Responsible gambling is a core part of the role: you will make sure communications respect player limits, self-exclusion and the marketing rules of each regulated market. You will work with the bonus, product and data teams, manage the CRM platform, and brief designers and copywriters. The team is international and fast-moving, and values people who combine creative ideas with solid numbers. Hybrid working from the Limassol office, with flexible hours.',
+ ARRAY['3+ years of CRM or lifecycle marketing experience',
+       'Hands-on experience with a CRM or marketing automation platform',
+       'Experience with customer segmentation and A/B testing',
+       'Understanding of responsible gambling and marketing compliance'],
+ ARRAY['iGaming experience (casino or sportsbook)',
+       'Experience with Optimove, Braze or Salesforce Marketing Cloud',
+       'SQL or BI tool skills',
+       'Experience running VIP or loyalty programmes'],
+ (SELECT id FROM recruiters WHERE email = 'sam.okafor@example.com')),
+
+('kyc-junior', 'Junior KYC Specialist', 'Operations', 'Tbilisi, Georgia (hybrid)', 'junior',
+ 'Our client, an international payments company with a growing operations hub, is hiring a Junior KYC Specialist to join its onboarding team. You will verify the identity of new customers and businesses, review documents such as passports, utility bills and company registration papers, and check customers against sanctions and politically exposed person lists. You will follow clear procedures, record your decisions accurately, and escalate anything unusual to senior analysts. Over time you will learn to handle more complex business onboarding cases and support periodic reviews of existing customers. Full training is provided, so this is a great first step into compliance for someone who is detail-oriented, organised and comfortable working towards targets. The team works in English with customers around the world. Hybrid working from the Tbilisi office, with a structured training programme during the first three months.',
+ ARRAY['Excellent attention to detail',
+       'Fluent written and spoken English',
+       'Comfortable with document checks and following procedures',
+       'Bachelor degree or equivalent work experience'],
+ ARRAY['Previous KYC, onboarding or back-office experience',
+       'Knowledge of sanctions and PEP screening',
+       'Additional language (for example Russian, German or Turkish)'],
+ (SELECT id FROM recruiters WHERE email = 'tomas.reid@example.com'));
+
+COMMIT;
