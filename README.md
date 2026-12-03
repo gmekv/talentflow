@@ -19,6 +19,40 @@ with recruiter feedback on AI scores. **All data is synthetic. No real people's 
 5. On the server: `cd /opt/talentflow && chmod 600 .env && docker compose pull && docker compose up -d`
 6. Open n8n, create the owner account, and enable two-factor authentication.
 
+## Backups
+
+- Nightly at 03:00 server time (UTC), `scripts/backup.sh` runs `pg_dumpall` inside the
+  postgres container: every database (`n8n`, `talentflow`) and every role, in one
+  gzip file in `/opt/talentflow/backups/`.
+- Each file is checked with `gzip -t` before it gets its final name, so a failed run
+  never leaves a half-written backup. Files are readable by root only (they contain
+  password hashes). Backups older than 7 days are deleted.
+- Schedule: `scripts/talentflow-backup.cron`, installed as `/etc/cron.d/talentflow-backup`.
+  Log: `/var/log/talentflow-backup.log`.
+- Off-server copy, to your Mac:
+
+      scp "root@178.128.247.104:$(ssh root@178.128.247.104 'ls -t /opt/talentflow/backups/talentflow_*.sql.gz | head -1')" ~/talentflow/backups/
+
+- Production next step: DigitalOcean Backups (weekly snapshots of the whole server) or
+  uploading each nightly file to object storage (DigitalOcean Spaces / S3).
+
+## Restore
+
+Into an empty Postgres (fresh `postgres_data` volume), with n8n stopped:
+
+    gunzip -c backups/talentflow_<timestamp>.sql.gz \
+      | docker compose exec -T postgres psql -U talentflow -d postgres
+
+n8n's saved credentials can only be decrypted with the same `N8N_ENCRYPTION_KEY`,
+so a restore needs the database backup **and** that key (kept in a password manager).
+
+## Run locally
+
+Needs Docker Desktop. n8n + Postgres only, at http://localhost:5678:
+
+    cp .env.example .env    # then fill in the secrets
+    docker compose -f docker-compose.yml -f docker-compose.local.yml up -d postgres n8n
+
 ## Decisions
 
 - **SSH keys only.** Password login is off; root may log in with a key only.
@@ -36,3 +70,5 @@ with recruiter feedback on AI scores. **All data is synthetic. No real people's 
 - **Two databases in one Postgres.** `n8n` for n8n's own data, `talentflow` for app data.
 - **sslip.io instead of a domain.** Free hostnames that map to the server IP,
   enough for automatic HTTPS in a demo.
+- **Backups.** Nightly `pg_dumpall`, 7 days kept on the server, copied to a laptop by hand
+  for this demo. A backup is only half the story: restoring needs the encryption key too.

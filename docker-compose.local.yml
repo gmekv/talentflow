@@ -1,0 +1,12 @@
+# Local development: n8n + Postgres on your own machine, without Caddy.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.local.yml up -d postgres n8n
+services:
+  n8n:
+    ports:
+      - "127.0.0.1:5678:5678"   # only reachable from this machine
+    environment:
+      N8N_HOST: localhost
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://localhost:5678/
+      N8N_PROXY_HOPS: 0
+      N8N_SECURE_COOKIE: "false"

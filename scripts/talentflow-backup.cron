@@ -1,0 +1,4 @@
+# Nightly TalentFlow database backup at 03:00 server time (UTC = 07:00 Tbilisi).
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 3 * * * root /opt/talentflow/scripts/backup.sh >> /var/log/talentflow-backup.log 2>&1
