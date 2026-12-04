@@ -1,10 +1,31 @@
-# n8n: the backend (workflow editor + API). Protected by n8n's own login + 2FA.
+# n8n: the workflow editor + its own API. Protected by n8n's login + 2FA.
 n8n.178-128-247-104.sslip.io {
+	# The TalentFlow API is only reachable through the website address.
+	@api path /webhook/api/* /webhook-test/api/*
+	respond @api 404
+
 	reverse_proxy n8n:5678
 }
 
-# Recruiter website: static files for now.
+# The website: careers page, recruiter app, and the API behind both.
 talentflow.178-128-247-104.sslip.io {
-	root * /srv/talentflow
-	file_server
+	# Recruiter pages and recruiter API need the shared recruiter login.
+	@recruiter path /recruiter /recruiter/* /api/recruiter/*
+	basic_auth @recruiter {
+		{$RECRUITER_USER} {$RECRUITER_PASSWORD_HASH}
+	}
+
+	# /api/x  ->  n8n's /webhook/api/x, with the secret header only Caddy knows.
+	handle /api/* {
+		rewrite * /webhook{uri}
+		reverse_proxy n8n:5678 {
+			header_up X-TalentFlow-Proxy {$PROXY_TOKEN}
+		}
+	}
+
+	# Everything else: the web page files.
+	handle {
+		root * /srv/talentflow
+		file_server
+	}
 }

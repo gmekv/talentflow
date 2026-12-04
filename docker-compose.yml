@@ -6,6 +6,10 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    environment:
+      PROXY_TOKEN: ${PROXY_TOKEN:?PROXY_TOKEN must be set in .env}
+      RECRUITER_USER: ${RECRUITER_USER:?RECRUITER_USER must be set in .env}
+      RECRUITER_PASSWORD_HASH: ${RECRUITER_PASSWORD_HASH:?RECRUITER_PASSWORD_HASH must be set in .env}
     ports:
       - "80:80"        # HTTP: Let's Encrypt checks + redirect to HTTPS
       - "443:443"      # HTTPS
