@@ -60,7 +60,7 @@ in the editor, so here they are. Solid arrows are "Execute Workflow" calls; dott
 are shared database tables.
 
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph public["Public API (careers page)"]
         w30["30 · API: public jobs<br/>GET /api/public/jobs"]
         w10["10 · Intake: new application<br/>POST /api/public/applications"]
@@ -72,23 +72,15 @@ flowchart TB
     end
 
     subgraph recruiter["Recruiter API (web app, behind basic auth)"]
-        w31["31 · jobs"]
-        w32["32 · recruiters"]
-        w33["33 · job pipeline"]
-        w34["34 · application detail"]
+        wread["Read-only endpoints<br/>31 jobs · 32 recruiters<br/>33 pipeline · 34 detail<br/>37 metrics"]
         w35["35 · submit feedback"]
         w36["36 · change stage"]
-        w37["37 · metrics"]
     end
 
     subgraph mcp["MCP server for Claude Desktop (bearer token)"]
         w40["40 · MCP: recruiter assistant<br/>MCP Server Trigger"]
-        w41["41 · list_jobs"]
-        w42["42 · list_applicants"]
-        w43["43 · get_candidate_assessment"]
+        wtools["Read-only tools<br/>41 list_jobs · 42 list_applicants<br/>43 get_candidate_assessment<br/>45 stuck_candidates · 46 ai_agreement"]
         w44["44 · submit_feedback"]
-        w45["45 · stuck_candidates"]
-        w46["46 · ai_agreement"]
         w47["47 · recent_alerts"]
     end
 
@@ -102,7 +94,7 @@ flowchart TB
 
     w10 -- "start, don't wait" --> w20
     w99 --> w20
-    w40 --> w41 & w42 & w43 & w44 & w45 & w46 & w47
+    w40 --> wtools & w44 & w47
 
     w20 -. "ai_scores" .-> db
     w35 & w44 -. "score_feedback" .-> db
