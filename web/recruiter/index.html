@@ -1,5 +1,25 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>TalentFlow · Recruiter</title></head>
-<body><p>Recruiter app — coming soon.</p></body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recruiter · TalentFlow</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/recruiter/app.js"></script>
+</head>
+<body class="recruiter">
+  <header class="topbar">
+    <a class="brand" href="#/jobs"><span class="brand-mark" aria-hidden="true">tf</span>TalentFlow <span class="tag">Recruiter</span></a>
+    <nav class="nav" aria-label="Main">
+      <a href="#/jobs" data-nav="jobs">Jobs</a>
+      <a href="#/insights" data-nav="insights">Insights</a>
+    </nav>
+    <label class="who">You are
+      <select id="who"><option value="">Choose…</option></select>
+    </label>
+  </header>
+  <main id="app" class="container" aria-live="polite">
+    <p class="muted">Loading…</p>
+  </main>
+</body>
 </html>
