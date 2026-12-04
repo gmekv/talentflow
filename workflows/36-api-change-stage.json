@@ -1,0 +1,352 @@
+{
+  "id": "5ntTiilf5VlFEzzG",
+  "name": "36 · API: change stage",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## 36 · API: change stage\n`POST /api/recruiter/stage` (recruiter login)\nBody: `{ application_id, recruiter_id, stage }`\nStage + history row in one statement. Same stage again = no change, no history row.\n400 bad input or unknown recruiter · 404 unknown application",
+        "height": 220,
+        "width": 560
+      }
+    },
+    {
+      "id": "hook",
+      "name": "Webhook",
+      "webhookId": "0fe9a04d-219c-4668-b179-68c981ba570f",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/recruiter/stage",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sPW0gD6t6A8mWnkX",
+          "name": "TalentFlow proxy token"
+        }
+      }
+    },
+    {
+      "id": "Check input",
+      "name": "Check input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- Logic: pure, testable ----\nconst STAGES = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected'];\nconst parseId = (v) => {\n  const n = Number(v);\n  return Number.isInteger(n) && n > 0 && n < 2147483648 ? n : null;  // fits a Postgres int\n};\n\nfunction validateStageChange(b) {\n  const errors = [];\n  const application_id = parseId(b?.application_id);\n  const recruiter_id = parseId(b?.recruiter_id);\n  if (!application_id) errors.push('application_id must be a positive whole number');\n  if (!recruiter_id) errors.push('recruiter_id must be a positive whole number');\n  if (!STAGES.includes(b?.stage)) errors.push(`stage must be one of: ${STAGES.join(', ')}`);\n  return errors.length ? { ok: false, errors } : { ok: true, data: { application_id, recruiter_id, stage: b.stage } };\n}\n\n// ---- n8n wiring ----\nreturn [{ json: validateStageChange($input.first().json.body) }];"
+      }
+    },
+    {
+      "id": "Valid?",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Respond 400",
+      "name": "Respond 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: $json.errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "Change stage",
+      "name": "Change stage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH who AS (SELECT id FROM recruiters WHERE id = $2),\nold AS (SELECT id, stage FROM applications WHERE id = $1),\nmoved AS (\n  UPDATE applications a SET stage = $3, stage_changed_at = now()\n  FROM old, who\n  WHERE a.id = old.id AND old.stage <> $3          -- same stage = no change, no history row\n  RETURNING a.id, old.stage AS from_stage\n),\nhist AS (\n  INSERT INTO stage_history (application_id, from_stage, to_stage, changed_by)\n  SELECT id, from_stage, $3, $2 FROM moved\n  RETURNING id\n)\nSELECT EXISTS (SELECT 1 FROM old) AS application_exists,\n       EXISTS (SELECT 1 FROM who) AS recruiter_exists,\n       (SELECT stage FROM old)    AS from_stage,\n       (SELECT count(*) FROM moved) > 0 AS changed;",
+        "options": {
+          "queryReplacement": "={{ [ $json.data.application_id, $json.data.recruiter_id, $json.data.stage ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    },
+    {
+      "id": "Application exists?",
+      "name": "Application exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.application_exists === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Respond 404",
+      "name": "Respond 404",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        60
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: ['Application not found'] }) }}",
+        "options": {
+          "responseCode": 404
+        }
+      }
+    },
+    {
+      "id": "Recruiter exists?",
+      "name": "Recruiter exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.recruiter_exists === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Respond 200",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        -300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, application_id: $('Check input').first().json.data.application_id, from_stage: $json.from_stage, to_stage: $('Check input').first().json.data.stage, changed: $json.changed }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "Respond 400 recruiter",
+      "name": "Respond 400 recruiter",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        -100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: ['Unknown recruiter_id'] }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Change stage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Change stage": {
+      "main": [
+        [
+          {
+            "node": "Application exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Application exists?": {
+      "main": [
+        [
+          {
+            "node": "Recruiter exists?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 404",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recruiter exists?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 recruiter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

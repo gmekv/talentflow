@@ -1,0 +1,352 @@
+{
+  "id": "lmZmEMgaOSaqp7yu",
+  "name": "35 · API: submit feedback",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## 35 · API: submit feedback\n`POST /api/recruiter/feedback` (recruiter login)\nBody: `{ application_id, recruiter_id, verdict, recruiter_score?, reason_category?, comment? }`\nSaves on the latest AI score. Same recruiter again = update, not a second row.\n400 bad input or unknown recruiter · 404 no AI score",
+        "height": 220,
+        "width": 560
+      }
+    },
+    {
+      "id": "hook",
+      "name": "Webhook",
+      "webhookId": "2d18b907-ed59-4aae-b708-dfb6732b4e8c",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/recruiter/feedback",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sPW0gD6t6A8mWnkX",
+          "name": "TalentFlow proxy token"
+        }
+      }
+    },
+    {
+      "id": "Check input",
+      "name": "Check input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- Logic: pure, testable ----\nconst REASONS = ['missed_relevant_experience', 'overrated_skill', 'wrong_seniority',\n                 'missing_must_have', 'cv_misread', 'other'];\nconst parseId = (v) => {\n  const n = Number(v);\n  return Number.isInteger(n) && n > 0 && n < 2147483648 ? n : null;  // fits a Postgres int\n};\n\nfunction validateFeedback(b) {\n  const errors = [];\n  const application_id = parseId(b?.application_id);\n  const recruiter_id = parseId(b?.recruiter_id);\n  if (!application_id) errors.push('application_id must be a positive whole number');\n  if (!recruiter_id) errors.push('recruiter_id must be a positive whole number');\n  if (!['agree', 'disagree'].includes(b?.verdict)) errors.push('verdict must be \"agree\" or \"disagree\"');\n\n  const disagree = b?.verdict === 'disagree';\n  const recruiter_score = disagree ? Number(b?.recruiter_score) : null;   // only kept when disagreeing\n  const reason_category = disagree ? b?.reason_category : null;\n  if (disagree && !(Number.isInteger(recruiter_score) && recruiter_score >= 1 && recruiter_score <= 10))\n    errors.push('recruiter_score (1-10) is required when you disagree');\n  if (disagree && !REASONS.includes(reason_category))\n    errors.push(`reason_category must be one of: ${REASONS.join(', ')}`);\n  const comment = typeof b?.comment === 'string' ? (b.comment.trim().slice(0, 2000) || null) : null;\n  // The comment is what the learning loop learns from, so a disagreement must say why.\n  if (disagree && !comment) errors.push('comment is required when you disagree: tell the AI what it missed');\n\n  return errors.length ? { ok: false, errors }\n    : { ok: true, data: { application_id, recruiter_id, verdict: b.verdict, recruiter_score, reason_category, comment } };\n}\n\n// ---- n8n wiring ----\nreturn [{ json: validateFeedback($input.first().json.body) }];"
+      }
+    },
+    {
+      "id": "Valid?",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Respond 400",
+      "name": "Respond 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: $json.errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "Save feedback",
+      "name": "Save feedback",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH latest AS (\n  SELECT id FROM ai_scores WHERE application_id = $1 ORDER BY created_at DESC LIMIT 1\n), who AS (\n  SELECT id FROM recruiters WHERE id = $2\n), saved AS (\n  INSERT INTO score_feedback (ai_score_id, recruiter_id, verdict, recruiter_score, reason_category, comment, source)\n  SELECT latest.id, who.id, $3, $4, $5, $6, 'ui' FROM latest, who\n  ON CONFLICT (ai_score_id, recruiter_id) DO UPDATE SET           -- changing your mind = update, not a 2nd row\n    verdict = EXCLUDED.verdict, recruiter_score = EXCLUDED.recruiter_score,\n    reason_category = EXCLUDED.reason_category, comment = EXCLUDED.comment, source = EXCLUDED.source\n  RETURNING *\n)\nSELECT EXISTS (SELECT 1 FROM latest) AS has_score,\n       EXISTS (SELECT 1 FROM who)    AS recruiter_exists,\n       (SELECT row_to_json(saved) FROM saved) AS feedback;",
+        "options": {
+          "queryReplacement": "={{ [ $json.data.application_id, $json.data.recruiter_id, $json.data.verdict, $json.data.recruiter_score, $json.data.reason_category, $json.data.comment ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    },
+    {
+      "id": "Recruiter exists?",
+      "name": "Recruiter exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.recruiter_exists === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Respond 400 recruiter",
+      "name": "Respond 400 recruiter",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        60
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: ['Unknown recruiter_id'] }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "Has score?",
+      "name": "Has score?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.has_score === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Respond 200",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        -300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, feedback: $json.feedback }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "Respond 404",
+      "name": "Respond 404",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        -100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: ['No AI score for this application (yet)'] }) }}",
+        "options": {
+          "responseCode": 404
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Save feedback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save feedback": {
+      "main": [
+        [
+          {
+            "node": "Recruiter exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recruiter exists?": {
+      "main": [
+        [
+          {
+            "node": "Has score?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 recruiter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has score?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 404",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

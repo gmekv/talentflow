@@ -1,0 +1,187 @@
+{
+  "id": "Ckpul6B3CEJcaYEG",
+  "name": "42 · MCP tool: list applicants",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this tool",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## 42 · MCP tool: list_applicants\nOne job's applicants from `v_pipeline`, best score first. Job matched by slug or title fragment.\n\n**Called by:** `40 · MCP: recruiter assistant`. Database login: `tf_mcp` (read-only, except feedback).",
+        "height": 220,
+        "width": 600
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "When called by the MCP server",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "job",
+              "type": "string"
+            },
+            {
+              "name": "min_score",
+              "type": "number"
+            },
+            {
+              "name": "stage",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "Check input",
+      "name": "Check input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- Logic: pure, testable ----\nconst STAGES = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected'];\n\nfunction checkInput(i) {\n  const errors = [];\n  const job = String(i?.job ?? '').trim();\n  if (!job || job.length > 80) errors.push('job is required: a job slug or part of the title');\n  const min = Number(i?.min_score ?? 0);\n  let min_score = null;\n  if (min) {\n    if (Number.isInteger(min) && min >= 1 && min <= 10) min_score = min;\n    else errors.push('min_score must be a whole number from 1 to 10, or 0 for no filter');\n  }\n  const stage = String(i?.stage ?? '').trim().toLowerCase() || null;\n  if (stage && !STAGES.includes(stage)) errors.push(`stage must be one of: ${STAGES.join(', ')}`);\n  return errors.length ? { ok: false, errors } : { ok: true, job, min_score, stage };\n}\n\n// ---- n8n wiring ----\nreturn [{ json: checkInput($input.first().json) }];"
+      }
+    },
+    {
+      "id": "Valid?",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Query",
+      "name": "Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH j AS (\n  SELECT id, slug, title FROM jobs\n  WHERE slug = lower($1) OR title ILIKE '%' || $1 || '%'\n)\nSELECT json_build_object(\n  'ok', true,\n  'matched_jobs', coalesce((SELECT json_agg(json_build_object('slug', slug, 'title', title)) FROM j), '[]'),\n  'applicants', coalesce((\n    SELECT json_agg(json_build_object(\n      'application_id', p.application_id, 'name', p.full_name, 'location', p.location, 'job', p.job_title,\n      'stage', p.stage, 'days_in_stage', p.days_in_stage, 'ai_score', p.ai_score,\n      'recommendation', p.recommendation, 'recruiter_verdict', p.feedback_verdict)\n      ORDER BY p.ai_score DESC NULLS LAST, p.applied_at)\n    FROM v_pipeline p\n    WHERE p.job_id IN (SELECT id FROM j)\n      AND ($2::int IS NULL OR p.ai_score >= $2::int)\n      AND ($3::text IS NULL OR p.stage = $3::text)), '[]')\n) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ $json.job, $json.min_score, $json.stage ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "9oGplyf0pvG5Tc9I",
+          "name": "TalentFlow DB (mcp, limited)"
+        }
+      }
+    },
+    {
+      "id": "Return the problem",
+      "name": "Return the problem",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "When called by the MCP server": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

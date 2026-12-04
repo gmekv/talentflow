@@ -1,0 +1,79 @@
+{
+  "id": "sNwRsctgA1JlUPJw",
+  "name": "00 · Error handler",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note-00",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -220
+      ],
+      "parameters": {
+        "content": "## 00 · Error handler\nEvery TalentFlow workflow names this one as its **error workflow** (Settings → Error workflow).\n\nWhen one of them fails, n8n starts this workflow with the failure details, and we store them in the `workflow_errors` table:\nworkflow name, last node that ran, error message, link to the failed execution.\n\nCredential: **TalentFlow DB (app)** (role `tf_app`: insert allowed, delete not).",
+        "height": 220,
+        "width": 520
+      }
+    },
+    {
+      "id": "err-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        60
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "log-error",
+      "name": "Log error to DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        260,
+        60
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO workflow_errors (workflow_name, node_name, message, execution_url)\nVALUES ($1, $2, $3, $4)\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.workflow?.name ?? 'unknown workflow',\n  $json.execution?.lastNodeExecuted ?? $json.trigger?.error?.node?.name ?? null,\n  String($json.execution?.error?.message ?? $json.trigger?.error?.message ?? 'no error message').slice(0, 2000),\n  $json.execution?.url ?? null\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Log error to DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

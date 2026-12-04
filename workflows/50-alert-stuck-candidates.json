@@ -1,0 +1,430 @@
+{
+  "id": "nHNPVHtjOvuIecOh",
+  "name": "50 · Alert: stuck candidates",
+  "description": null,
+  "active": false,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -380
+      ],
+      "parameters": {
+        "content": "## 50 · Alert: stuck candidates\nEvery weekday 09:00 (Tbilisi), or by hand: finds candidates waiting more than **min_days** in an open stage, groups them per recruiter, and pings each recruiter on **Slack** and by **email**. Each candidate is pinged again only after **repeat_after_days** (log: `stuck_alerts`).\n**Set up:** edit *Alert settings* (Slack channel, email from/to, switch channels on), and pick the Slack and SMTP credentials on the two send nodes.\nDemo: the recruiters' emails are fictional, so all email goes to `email_to` with the recruiter named in the subject.\nClaude Desktop can't be pushed to; recruiters see this via the `stuck_candidates` and `recent_alerts` tools.",
+        "height": 300,
+        "width": 760
+      }
+    },
+    {
+      "id": "sched",
+      "name": "Every weekday 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "manual",
+      "name": "Run by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "Alert settings",
+      "name": "Alert settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0e20ea8d-21a1-40bc-bccf-7e7a9635d0c7",
+              "name": "min_days",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "83786fe0-4a54-4e94-999f-218c973887b1",
+              "name": "repeat_after_days",
+              "value": 3,
+              "type": "number"
+            },
+            {
+              "id": "7ba5ac4c-c39a-4d51-9190-7ac2b0d920e7",
+              "name": "send_slack",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "df4aa3ce-a2e7-4db7-8490-9be3322afb04",
+              "name": "slack_channel",
+              "value": "#talentflow-alerts",
+              "type": "string"
+            },
+            {
+              "id": "9b9535b7-5699-469e-a780-bd8872780206",
+              "name": "send_email",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "616678d8-cc85-45eb-98b9-bee62dcd1141",
+              "name": "email_from",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "ac1640d4-d7dd-4f60-aefc-e3e4a7b06ee7",
+              "name": "email_to",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "91a82b12-6f82-43b1-85cb-55463295744c",
+              "name": "app_url",
+              "value": "https://talentflow.178-128-247-104.sslip.io/recruiter/#/applications/",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Find stuck candidates",
+      "name": "Find stuck candidates",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": false,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- One row per recruiter, with their stuck candidates who were not alerted recently.\nSELECT r.id AS recruiter_id, r.full_name AS recruiter, r.email AS recruiter_email,\n       json_agg(json_build_object(\n         'application_id', p.application_id, 'name', p.full_name, 'job', p.job_title,\n         'stage', p.stage, 'days_in_stage', p.days_in_stage, 'ai_score', p.ai_score)\n         ORDER BY p.days_in_stage DESC) AS candidates\nFROM v_pipeline p\nJOIN jobs j       ON j.id = p.job_id\nJOIN recruiters r ON r.id = j.recruiter_id\nWHERE p.stage IN ('applied', 'screening', 'interview', 'offer')\n  AND p.days_in_stage > $1::int\n  AND NOT EXISTS (\n    SELECT 1 FROM stuck_alerts s\n    WHERE s.application_id = p.application_id AND s.stage = p.stage\n      AND s.alerted_at > now() - make_interval(days => $2::int))\nGROUP BY r.id\nORDER BY r.full_name;",
+        "options": {
+          "queryReplacement": "={{ [ $json.min_days, $json.repeat_after_days ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    },
+    {
+      "id": "Write the message",
+      "name": "Write the message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- Logic: pure, testable (no clock, no network) ----\nconst escSlack = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst escHtml = (s) => escSlack(s).replace(/\"/g, '&quot;');\nconst plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;\n\n// One digest per recruiter: the same facts for Slack, plain-text email and HTML email.\nfunction formatDigest(row, appUrl) {\n  const list = Array.isArray(row?.candidates) ? row.candidates : [];\n  const who = row?.recruiter ?? 'Unassigned';\n  const line = (c) => `${c.name} · ${c.job} · ${c.stage} for ${plural(c.days_in_stage, 'day', 'days')}` +\n                      (c.ai_score != null ? ` · AI ${c.ai_score}/10` : '');\n  const headline = `${plural(list.length, 'candidate is', 'candidates are')} waiting on you`;\n  return {\n    slack_text: [`:hourglass: *${escSlack(who)}*: ${headline}`,\n                 ...list.map((c) => `• <${appUrl}${c.application_id}|${escSlack(c.name)}> · ${escSlack(c.job)} · ` +\n                                     `${c.stage} for *${plural(c.days_in_stage, 'day', 'days')}*` +\n                                     (c.ai_score != null ? ` · AI ${c.ai_score}/10` : '')),\n                 '_Move them on or reject them in TalentFlow. Reply here if they are blocked._'].join('\\n'),\n    email_subject: `[TalentFlow] ${headline} (for ${who} <${row?.recruiter_email ?? ''}>)`,\n    email_text: [`Hi ${who},`, '', `${headline}:`, ...list.map((c) => `- ${line(c)}: ${appUrl}${c.application_id}`),\n                 '', 'Please move them on or reject them.', '', 'TalentFlow (demo: all candidates are fictional)'].join('\\n'),\n    email_html: `<p>Hi ${escHtml(who)},</p><p>${escHtml(headline)}:</p><ul>` +\n                list.map((c) => `<li><a href=\"${escHtml(appUrl + c.application_id)}\">${escHtml(c.name)}</a> · ` +\n                                `${escHtml(c.job)} · ${escHtml(c.stage)} for <b>${plural(c.days_in_stage, 'day', 'days')}</b>` +\n                                (c.ai_score != null ? ` · AI ${c.ai_score}/10` : '') + '</li>').join('') +\n                '</ul><p>Please move them on or reject them.</p><p style=\"color:#888\">TalentFlow demo: all candidates are fictional.</p>',\n  };\n}\n\n// ---- n8n wiring ----\nconst appUrl = $('Alert settings').first().json.app_url;\nreturn $input.all().map((item, i) => ({ json: { ...item.json, ...formatDigest(item.json, appUrl) }, pairedItem: i }));"
+      }
+    },
+    {
+      "id": "Send to Slack?",
+      "name": "Send to Slack?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $('Alert settings').first().json.send_slack }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "slack",
+      "name": "Slack: ping recruiter",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Alert settings').first().json.slack_channel }}"
+        },
+        "text": "={{ $('Write the message').item.json.slack_text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "mrkdwn": true
+        }
+      },
+      "webhookId": "71166956-9bce-45ef-8b4e-ca4b324da56c"
+    },
+    {
+      "id": "Send email?",
+      "name": "Send email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $('Alert settings').first().json.send_email }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "email",
+      "name": "Email: ping recruiter",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "position": [
+        1540,
+        -100
+      ],
+      "parameters": {
+        "resource": "email",
+        "operation": "send",
+        "fromEmail": "={{ $('Alert settings').first().json.email_from }}",
+        "toEmail": "={{ $('Alert settings').first().json.email_to }}",
+        "subject": "={{ $('Write the message').item.json.email_subject }}",
+        "emailFormat": "both",
+        "text": "={{ $('Write the message').item.json.email_text }}",
+        "html": "={{ $('Write the message').item.json.email_html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "webhookId": "0b14180e-f156-44b6-bc3b-d474d660dbe4"
+    },
+    {
+      "id": "Log the alerts",
+      "name": "Log the alerts",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Remember what was sent, one row per candidate. Nothing is logged when no channel is on.\nINSERT INTO stuck_alerts (application_id, recruiter_id, stage, days_in_stage, channels)\nSELECT c.application_id, $2::int, c.stage, c.days_in_stage, ARRAY(SELECT jsonb_array_elements_text($3::jsonb))\nFROM json_to_recordset($1::json) AS c(application_id int, stage text, days_in_stage int)\nWHERE jsonb_array_length($3::jsonb) > 0\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Write the message').item.json.candidates), $('Write the message').item.json.recruiter_id, JSON.stringify([ ...($('Alert settings').first().json.send_slack ? ['slack'] : []), ...($('Alert settings').first().json.send_email ? ['email'] : []) ]) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every weekday 09:00": {
+      "main": [
+        [
+          {
+            "node": "Alert settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Alert settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert settings": {
+      "main": [
+        [
+          {
+            "node": "Find stuck candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find stuck candidates": {
+      "main": [
+        [
+          {
+            "node": "Write the message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the message": {
+      "main": [
+        [
+          {
+            "node": "Send to Slack?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Slack?": {
+      "main": [
+        [
+          {
+            "node": "Slack: ping recruiter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: ping recruiter": {
+      "main": [
+        [
+          {
+            "node": "Send email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email?": {
+      "main": [
+        [
+          {
+            "node": "Email: ping recruiter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log the alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email: ping recruiter": {
+      "main": [
+        [
+          {
+            "node": "Log the alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

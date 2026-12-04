@@ -1,0 +1,82 @@
+{
+  "id": "vt1n5hCJXhNBteIr",
+  "name": "41 · MCP tool: list jobs",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this tool",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## 41 · MCP tool: list_jobs\nOpen jobs with applicant counts, average AI score and reviewed count.\n\n**Called by:** `40 · MCP: recruiter assistant`. Database login: `tf_mcp` (read-only, except feedback).",
+        "height": 220,
+        "width": 600
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "When called by the MCP server",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "Query",
+      "name": "Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object('ok', true, 'jobs', coalesce(json_agg(x ORDER BY x.title), '[]')) AS result FROM (\n  SELECT j.slug, j.title, j.location, j.seniority,\n         count(p.application_id)   AS applicants,\n         round(avg(p.ai_score), 1) AS avg_ai_score,\n         count(p.feedback_verdict) AS reviewed\n  FROM jobs j LEFT JOIN v_pipeline p ON p.job_id = j.id\n  WHERE j.status = 'open'\n  GROUP BY j.id\n) x;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "9oGplyf0pvG5Tc9I",
+          "name": "TalentFlow DB (mcp, limited)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When called by the MCP server": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

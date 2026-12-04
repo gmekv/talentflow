@@ -1,0 +1,82 @@
+{
+  "id": "hNsOJTJ453XPBA7z",
+  "name": "46 · MCP tool: AI agreement",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this tool",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## 46 · MCP tool: ai_agreement\nFrom `v_ai_agreement` and `v_disagreement_reasons`.\n\n**Called by:** `40 · MCP: recruiter assistant`. Database login: `tf_mcp` (read-only, except feedback).",
+        "height": 220,
+        "width": 600
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "When called by the MCP server",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "Query",
+      "name": "Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object(\n  'ok', true,\n  'agreement', (SELECT coalesce(json_agg(v ORDER BY v.job_title NULLS FIRST), '[]') FROM v_ai_agreement v),\n  'disagreement_reasons', (SELECT coalesce(json_agg(v ORDER BY v.n DESC), '[]') FROM v_disagreement_reasons v)\n) AS result;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "9oGplyf0pvG5Tc9I",
+          "name": "TalentFlow DB (mcp, limited)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When called by the MCP server": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

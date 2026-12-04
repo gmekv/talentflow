@@ -1,0 +1,284 @@
+{
+  "id": "h8OcnvUlC5XzZzWe",
+  "name": "34 · API: application detail",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## 34 · API: application detail\n`GET /api/recruiter/application?id=2` (recruiter login)\nCandidate, job, CV, latest AI score, all feedback (with recruiter names), stage history.\n400 bad id · 404 unknown application",
+        "height": 200,
+        "width": 560
+      }
+    },
+    {
+      "id": "hook",
+      "name": "Webhook",
+      "webhookId": "2e30eb21-75f5-4f9b-b11e-d92763595864",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "api/recruiter/application",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sPW0gD6t6A8mWnkX",
+          "name": "TalentFlow proxy token"
+        }
+      }
+    },
+    {
+      "id": "Check input",
+      "name": "Check input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- Logic: pure, testable ----\nconst parseId = (v) => {\n  const n = Number(v);\n  return Number.isInteger(n) && n > 0 && n < 2147483648 ? n : null;  // fits a Postgres int\n};\n\n// ---- n8n wiring ----\nconst id = parseId($input.first().json.query?.id);\nreturn [{ json: id ? { ok: true, id } : { ok: false, errors: ['id must be a positive whole number'] } }];"
+      }
+    },
+    {
+      "id": "Valid?",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Respond 400",
+      "name": "Respond 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: $json.errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "Load detail",
+      "name": "Load detail",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object(\n  'application', json_build_object('id', a.id, 'stage', a.stage, 'applied_at', a.created_at,\n                                   'stage_changed_at', a.stage_changed_at, 'cv_text', a.cv_text),\n  'candidate',   json_build_object('id', c.id, 'full_name', c.full_name, 'email', c.email,\n                                   'phone', c.phone, 'linkedin_url', c.linkedin_url, 'location', c.location),\n  'job',         json_build_object('id', j.id, 'slug', j.slug, 'title', j.title,\n                                   'must_have', j.must_have, 'nice_to_have', j.nice_to_have),\n  'ai_score',    (SELECT row_to_json(s) FROM (SELECT * FROM ai_scores WHERE application_id = a.id\n                                              ORDER BY created_at DESC LIMIT 1) s),\n  'feedback',    (SELECT coalesce(json_agg(f ORDER BY f.updated_at DESC), '[]') FROM (\n                    SELECT f.*, r.full_name AS recruiter_name, s.prompt_version\n                    FROM score_feedback f JOIN ai_scores s ON s.id = f.ai_score_id\n                    JOIN recruiters r ON r.id = f.recruiter_id\n                    WHERE s.application_id = a.id) f),\n  'stage_history', (SELECT coalesce(json_agg(h ORDER BY h.changed_at), '[]') FROM (\n                    SELECT h.*, r.full_name AS changed_by_name\n                    FROM stage_history h LEFT JOIN recruiters r ON r.id = h.changed_by\n                    WHERE h.application_id = a.id) h)\n) AS detail\nFROM applications a JOIN candidates c ON c.id = a.candidate_id JOIN jobs j ON j.id = a.job_id\nWHERE a.id = $1;",
+        "options": {
+          "queryReplacement": "={{ [ $json.id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    },
+    {
+      "id": "Found?",
+      "name": "Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ !!$json.detail }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Respond 200",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        -200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, ...$json.detail }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "Respond 404",
+      "name": "Respond 404",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: ['Application not found'] }) }}",
+        "options": {
+          "responseCode": 404
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Load detail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load detail": {
+      "main": [
+        [
+          {
+            "node": "Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 404",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

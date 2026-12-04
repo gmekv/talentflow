@@ -1,0 +1,179 @@
+{
+  "id": "Xl5JKSCNFAVdOMcI",
+  "name": "43 · MCP tool: candidate assessment",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this tool",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## 43 · MCP tool: get_candidate_assessment\nAI score card + first 1,500 CV characters + all feedback. No email or phone.\n\n**Called by:** `40 · MCP: recruiter assistant`. Database login: `tf_mcp` (read-only, except feedback).",
+        "height": 220,
+        "width": 600
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "When called by the MCP server",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "application_id",
+              "type": "number"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "Check input",
+      "name": "Check input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- Logic: pure, testable ----\nconst parseId = (v) => {\n  const n = Number(v);\n  return Number.isInteger(n) && n > 0 && n < 2147483648 ? n : null;\n};\n\nfunction checkInput(i) {\n  const application_id = parseId(i?.application_id);\n  return application_id ? { ok: true, application_id }\n                        : { ok: false, errors: ['application_id must be a positive whole number'] };\n}\n\n// ---- n8n wiring ----\nreturn [{ json: checkInput($input.first().json) }];"
+      }
+    },
+    {
+      "id": "Valid?",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Query",
+      "name": "Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT coalesce((\n  SELECT json_build_object(\n    'ok', true,\n    'application_id', a.id, 'name', p.full_name, 'location', p.location, 'job', p.job_title,\n    'stage', a.stage, 'days_in_stage', p.days_in_stage,\n    'ai_assessment', (\n      SELECT json_build_object('score', s.score, 'recommendation', s.recommendation, 'summary', s.summary,\n                               'matched_skills', s.matched_skills, 'missing_skills', s.missing_skills,\n                               'concerns', s.concerns, 'model', s.model, 'prompt_version', s.prompt_version)\n      FROM ai_scores s WHERE s.application_id = a.id ORDER BY s.created_at DESC LIMIT 1),\n    'cv_excerpt', left(a.cv_text, 1500),\n    'cv_truncated', length(a.cv_text) > 1500,\n    'feedback', coalesce((\n      SELECT json_agg(json_build_object('recruiter', r.full_name, 'verdict', f.verdict,\n                                        'recruiter_score', f.recruiter_score, 'reason', f.reason_category,\n                                        'comment', f.comment, 'source', f.source) ORDER BY f.updated_at)\n      FROM score_feedback f JOIN ai_scores s ON s.id = f.ai_score_id JOIN recruiters r ON r.id = f.recruiter_id\n      WHERE s.application_id = a.id), '[]'))\n  FROM applications a JOIN v_pipeline p ON p.application_id = a.id\n  WHERE a.id = $1),\n  json_build_object('ok', false, 'errors', json_build_array('Application not found'))\n) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ $json.application_id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "9oGplyf0pvG5Tc9I",
+          "name": "TalentFlow DB (mcp, limited)"
+        }
+      }
+    },
+    {
+      "id": "Return the problem",
+      "name": "Return the problem",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "When called by the MCP server": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

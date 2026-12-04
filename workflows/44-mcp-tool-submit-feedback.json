@@ -1,0 +1,199 @@
+{
+  "id": "AmdWk4Fla8PeOXn8",
+  "name": "44 · MCP tool: submit feedback",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this tool",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## 44 · MCP tool: submit_feedback\nUpserts one row in `score_feedback` with `source = 'mcp'`, on the latest AI score. Same rules as the web app (workflow 35), recruiter found by email.\nThe only tool that writes. It cannot change stages or delete anything.\n\n**Called by:** `40 · MCP: recruiter assistant`. Database login: `tf_mcp` (read-only, except feedback).",
+        "height": 220,
+        "width": 600
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "When called by the MCP server",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "application_id",
+              "type": "number"
+            },
+            {
+              "name": "recruiter_email",
+              "type": "string"
+            },
+            {
+              "name": "verdict",
+              "type": "string"
+            },
+            {
+              "name": "recruiter_score",
+              "type": "number"
+            },
+            {
+              "name": "reason_category",
+              "type": "string"
+            },
+            {
+              "name": "comment",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "Check input",
+      "name": "Check input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- Logic: pure, testable ----\nconst REASONS = ['missed_relevant_experience', 'overrated_skill', 'wrong_seniority',\n                 'missing_must_have', 'cv_misread', 'other'];\nconst EMAIL = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst parseId = (v) => {\n  const n = Number(v);\n  return Number.isInteger(n) && n > 0 && n < 2147483648 ? n : null;\n};\n\nfunction checkFeedback(i) {\n  const errors = [];\n  const application_id = parseId(i?.application_id);\n  const recruiter_email = String(i?.recruiter_email ?? '').trim().toLowerCase();\n  const verdict = String(i?.verdict ?? '').trim().toLowerCase();\n  if (!application_id) errors.push('application_id must be a positive whole number');\n  if (!EMAIL.test(recruiter_email)) errors.push('recruiter_email must be a valid email');\n  if (!['agree', 'disagree'].includes(verdict)) errors.push('verdict must be \"agree\" or \"disagree\"');\n\n  const disagree = verdict === 'disagree';\n  const recruiter_score = disagree ? Number(i?.recruiter_score) : null;\n  const reason_category = disagree ? String(i?.reason_category ?? '').trim() : null;\n  const comment = String(i?.comment ?? '').trim().slice(0, 2000) || null;\n  if (disagree && !(Number.isInteger(recruiter_score) && recruiter_score >= 1 && recruiter_score <= 10))\n    errors.push('recruiter_score (1-10) is required when you disagree');\n  if (disagree && !REASONS.includes(reason_category))\n    errors.push(`reason_category must be one of: ${REASONS.join(', ')}`);\n  if (disagree && !comment) errors.push('comment is required when you disagree: tell the AI what it missed');\n\n  return errors.length ? { ok: false, errors }\n    : { ok: true, application_id, recruiter_email, verdict, recruiter_score, reason_category, comment };\n}\n\n// ---- n8n wiring ----\nreturn [{ json: checkFeedback($input.first().json) }];"
+      }
+    },
+    {
+      "id": "Valid?",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Query",
+      "name": "Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH r AS (SELECT id, full_name FROM recruiters WHERE lower(email) = $2::text),\ns AS (SELECT id FROM ai_scores WHERE application_id = $1::int ORDER BY created_at DESC LIMIT 1),\nup AS (\n  INSERT INTO score_feedback (ai_score_id, recruiter_id, verdict, recruiter_score, reason_category, comment, source)\n  SELECT s.id, r.id, $3::text, $4::int, $5::text, $6::text, 'mcp' FROM s, r\n  ON CONFLICT (ai_score_id, recruiter_id) DO UPDATE SET\n    verdict = EXCLUDED.verdict, recruiter_score = EXCLUDED.recruiter_score,\n    reason_category = EXCLUDED.reason_category, comment = EXCLUDED.comment, source = 'mcp'\n  RETURNING id, verdict, recruiter_score, reason_category, comment, source\n)\nSELECT CASE\n  WHEN NOT EXISTS (SELECT 1 FROM r) THEN json_build_object('ok', false, 'errors', json_build_array('Unknown recruiter_email'))\n  WHEN NOT EXISTS (SELECT 1 FROM s) THEN json_build_object('ok', false, 'errors', json_build_array('No AI score for this application (yet)'))\n  ELSE json_build_object('ok', true, 'saved_by', (SELECT full_name FROM r), 'feedback', (SELECT row_to_json(up) FROM up))\nEND AS result;",
+        "options": {
+          "queryReplacement": "={{ [ $json.application_id, $json.recruiter_email, $json.verdict, $json.recruiter_score, $json.reason_category, $json.comment ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "9oGplyf0pvG5Tc9I",
+          "name": "TalentFlow DB (mcp, limited)"
+        }
+      }
+    },
+    {
+      "id": "Return the problem",
+      "name": "Return the problem",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "When called by the MCP server": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

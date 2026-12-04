@@ -1,0 +1,438 @@
+{
+  "id": "xNM63RETYQnIGKL0",
+  "name": "10 · Intake: new application",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note-10",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -320
+      ],
+      "parameters": {
+        "content": "## 10 · Intake: new application\nThe careers page posts here (through Caddy, which adds the secret proxy header).\n\n- Bad form → **422** with a list of problems\n- Unknown or closed job → **404**\n- Same person, same job again → **200** `duplicate: true` (nothing new saved)\n- New application → **202** right away, then scoring starts in the background\n\nExisting candidates' details are never overwritten (the form is public; email is not verified). Only empty fields get filled.",
+        "height": 280,
+        "width": 640
+      }
+    },
+    {
+      "id": "hook",
+      "name": "Webhook",
+      "webhookId": "3b9e6c4a-intake-applications-01",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/public/applications",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sPW0gD6t6A8mWnkX",
+          "name": "TalentFlow proxy token"
+        }
+      }
+    },
+    {
+      "id": "validate",
+      "name": "Validate & normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\n// ---- Logic: no n8n, no clock, no database. Can be copied into a unit test as-is. ----\nconst EMAIL = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst SLUG = /^[a-z0-9-]{1,60}$/;\nconst clean = (v) => (typeof v === 'string' ? v.trim().replace(/\\s+/g, ' ') : '');\n\nfunction validateApplication(body) {\n  const b = body ?? {};\n  const errors = [];\n\n  if (clean(b.website)) return { ok: false, errors: ['Submission rejected'] }; // honeypot: only bots fill this hidden field\n\n  const job_slug = clean(b.job_slug).toLowerCase();\n  const full_name = clean(b.full_name);\n  const email = clean(b.email).toLowerCase();\n  const cv_text = typeof b.cv_text === 'string' ? b.cv_text.trim() : '';\n  const phone = clean(b.phone).replace(/[\\s\\-().]/g, '') || null;\n  const linkedin_url = clean(b.linkedin_url) || null;\n  const location = clean(b.location).slice(0, 120) || null;\n\n  if (!SLUG.test(job_slug)) errors.push('job_slug is missing or invalid');\n  if (full_name.length < 2 || full_name.length > 120) errors.push('full_name must be 2–120 characters');\n  if (!EMAIL.test(email) || email.length > 254) errors.push('email is not valid');\n  if (cv_text.length < 200 || cv_text.length > 20000) errors.push('cv_text must be 200–20,000 characters');\n  if (b.consent !== true) errors.push('consent must be given');\n  if (phone && !/^\\+?\\d{6,20}$/.test(phone)) errors.push('phone may contain only digits and a leading +');\n  if (linkedin_url && (!linkedin_url.startsWith('https://') || linkedin_url.length > 300))\n    errors.push('linkedin_url must start with https://');\n\n  return errors.length\n    ? { ok: false, errors }\n    : { ok: true, data: { job_slug, full_name, email, cv_text, phone, linkedin_url, location } };\n}\n\nconst sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');\n\n// ---- n8n wiring ----\nconst result = validateApplication($input.first().json.body);\nif (!result.ok) return [{ json: result }];\nreturn [{ json: { ok: true, data: { ...result.data, cv_hash: sha256(result.data.cv_text) } } }];"
+      }
+    },
+    {
+      "id": "if-valid",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid-true",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "r422",
+      "name": "Respond 422",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: $json.errors }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    },
+    {
+      "id": "find-job",
+      "name": "Find job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, title FROM jobs WHERE slug = $1 AND status = 'open';",
+        "options": {
+          "queryReplacement": "={{ [ $json.data.job_slug ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    },
+    {
+      "id": "if-job",
+      "name": "Job found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "job-found",
+              "leftValue": "={{ !!$json.id }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "r404",
+      "name": "Respond 404",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: ['Job not found or no longer open'] }) }}",
+        "options": {
+          "responseCode": 404
+        }
+      }
+    },
+    {
+      "id": "save",
+      "name": "Save candidate & application",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1100,
+        -200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH c AS (\n  INSERT INTO candidates (email, full_name, phone, linkedin_url, location, consent_at)\n  VALUES ($1, $2, $3, $4, $5, now())\n  ON CONFLICT (email) DO UPDATE SET\n    phone        = COALESCE(candidates.phone, EXCLUDED.phone),               -- fill blanks only,\n    linkedin_url = COALESCE(candidates.linkedin_url, EXCLUDED.linkedin_url), -- never overwrite\n    location     = COALESCE(candidates.location, EXCLUDED.location),\n    consent_at   = EXCLUDED.consent_at                                       -- latest consent\n  RETURNING id\n), a AS (\n  INSERT INTO applications (candidate_id, job_id, cv_text, cv_hash)\n  SELECT c.id, $6, $7, $8 FROM c\n  ON CONFLICT (candidate_id, job_id) DO NOTHING\n  RETURNING id\n)\nSELECT (SELECT id FROM c) AS candidate_id, (SELECT id FROM a) AS application_id;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Validate & normalize').first().json.data.email,\n  $('Validate & normalize').first().json.data.full_name,\n  $('Validate & normalize').first().json.data.phone,\n  $('Validate & normalize').first().json.data.linkedin_url,\n  $('Validate & normalize').first().json.data.location,\n  $json.id,\n  $('Validate & normalize').first().json.data.cv_text,\n  $('Validate & normalize').first().json.data.cv_hash\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    },
+    {
+      "id": "if-new",
+      "name": "New application?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-new",
+              "leftValue": "={{ !!$json.application_id }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "r200",
+      "name": "Respond 200 duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        -40
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, duplicate: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "r202",
+      "name": "Respond 202",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        -300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, application_id: $json.application_id }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "score",
+      "name": "Start scoring",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        -300
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "FU3n1BOTnN4lV8CL",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "application_id": "={{ $('Save candidate & application').first().json.application_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "application_id",
+              "displayName": "application_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate & normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & normalize": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Find job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 422",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find job": {
+      "main": [
+        [
+          {
+            "node": "Job found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job found?": {
+      "main": [
+        [
+          {
+            "node": "Save candidate & application",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 404",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save candidate & application": {
+      "main": [
+        [
+          {
+            "node": "New application?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New application?": {
+      "main": [
+        [
+          {
+            "node": "Respond 202",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 200 duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 202": {
+      "main": [
+        [
+          {
+            "node": "Start scoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

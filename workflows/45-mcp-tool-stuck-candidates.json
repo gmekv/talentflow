@@ -1,0 +1,179 @@
+{
+  "id": "ZUHfLoJXUoxcqbdd",
+  "name": "45 · MCP tool: stuck candidates",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this tool",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -280
+      ],
+      "parameters": {
+        "content": "## 45 · MCP tool: stuck_candidates\nOpen-stage candidates waiting more than N days (default 5, same rule as `v_stuck`), with the owning recruiter.\n\n**Called by:** `40 · MCP: recruiter assistant`. Database login: `tf_mcp` (read-only, except feedback).",
+        "height": 220,
+        "width": 600
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "When called by the MCP server",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "min_days",
+              "type": "number"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "Check input",
+      "name": "Check input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- Logic: pure, testable ----\nfunction checkInput(i) {\n  const raw = i?.min_days;\n  const min_days = raw === undefined || raw === null || raw === '' ? 5 : Number(raw);\n  return Number.isInteger(min_days) && min_days >= 0 && min_days <= 365\n    ? { ok: true, min_days }\n    : { ok: false, errors: ['min_days must be a whole number from 0 to 365'] };\n}\n\n// ---- n8n wiring ----\nreturn [{ json: checkInput($input.first().json) }];"
+      }
+    },
+    {
+      "id": "Valid?",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Query",
+      "name": "Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "alwaysOutputData": true,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object('ok', true, 'min_days', $1::int, 'stuck', coalesce(json_agg(json_build_object(\n  'application_id', p.application_id, 'name', p.full_name, 'job', p.job_title, 'stage', p.stage,\n  'days_in_stage', p.days_in_stage, 'ai_score', p.ai_score, 'recruiter', r.full_name, 'recruiter_email', r.email)\n  ORDER BY p.days_in_stage DESC), '[]')) AS result\nFROM v_pipeline p\nJOIN jobs j ON j.id = p.job_id\nLEFT JOIN recruiters r ON r.id = j.recruiter_id\nWHERE p.stage IN ('applied', 'screening', 'interview', 'offer')\n  AND p.days_in_stage > $1::int;",
+        "options": {
+          "queryReplacement": "={{ [ $json.min_days ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "9oGplyf0pvG5Tc9I",
+          "name": "TalentFlow DB (mcp, limited)"
+        }
+      }
+    },
+    {
+      "id": "Return the problem",
+      "name": "Return the problem",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "When called by the MCP server": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}

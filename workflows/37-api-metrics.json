@@ -1,0 +1,119 @@
+{
+  "id": "BhEW7ZAU83S9bbwg",
+  "name": "37 · API: metrics",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "id": "note",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## 37 · API: metrics\n`GET /api/recruiter/metrics` (recruiter login)\nAI agreement, disagreement reasons, stage counts, LLM token use and estimated cost.\nPrice is hard-coded: Claude Haiku 5.5, $0.10 / $0.50 per million input / output tokens.",
+        "height": 160,
+        "width": 560
+      }
+    },
+    {
+      "id": "hook",
+      "name": "Webhook",
+      "webhookId": "dae0b51a-e668-4b8d-97f3-21220cbd1b95",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "api/recruiter/metrics",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sPW0gD6t6A8mWnkX",
+          "name": "TalentFlow proxy token"
+        }
+      }
+    },
+    {
+      "id": "Query",
+      "name": "Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object(\n  'agreement',            (SELECT coalesce(json_agg(v), '[]') FROM v_ai_agreement v),\n  'disagreement_reasons', (SELECT coalesce(json_agg(v), '[]') FROM v_disagreement_reasons v),\n  'stages',               (SELECT coalesce(json_object_agg(stage, n), '{}')\n                           FROM (SELECT stage, count(*) AS n FROM applications GROUP BY stage) s),\n  'llm', (SELECT json_build_object(\n            'scores',         count(*),\n            'input_tokens',   coalesce(sum(input_tokens), 0),\n            'output_tokens',  coalesce(sum(output_tokens), 0),\n            'avg_latency_ms', round(avg(latency_ms)),\n            -- Claude Haiku 5.5 list price: $0.10 per million input, $0.50 per million output tokens\n            'est_cost_usd',   round((coalesce(sum(input_tokens), 0) * 0.10\n                                   + coalesce(sum(output_tokens), 0) * 0.50) / 1e6, 4))\n          FROM ai_scores)\n) AS metrics;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "fXO7soHGO1rqBLrb",
+          "name": "TalentFlow DB (app)"
+        }
+      }
+    },
+    {
+      "id": "Respond 200",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, metrics: $json.metrics }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "sNwRsctgA1JlUPJw",
+    "timezone": "Asia/Tbilisi",
+    "executionOrder": "v1"
+  },
+  "pinData": null,
+  "staticData": null,
+  "tags": []
+}
